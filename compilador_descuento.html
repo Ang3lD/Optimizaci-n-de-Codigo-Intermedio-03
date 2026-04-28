@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Compilador Visual - Cálculo de Descuento</title>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #F9FAFB; --surface: #fff; --border: #E5E7EB;
+  --text: #111827; --muted: #6B7280; --accent: #2563EB;
+}
+* { margin:0; padding:0; box-sizing:border-box; }
+body { font-family:'Outfit',sans-serif; background:var(--bg); color:var(--text); padding:2.5rem 1.5rem; }
+.container { max-width:1100px; margin:0 auto; }
+header { text-align:center; margin-bottom:2.5rem; }
+header h1 { font-size:2.2rem; font-weight:700; margin-bottom:.4rem; }
+header p  { color:var(--muted); font-size:1rem; }
+
+.panel { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:1.4rem; margin-bottom:1.4rem; box-shadow:0 1px 3px rgba(0,0,0,.05); }
+.panel-title { font-size:1rem; font-weight:600; padding-bottom:.7rem; margin-bottom:1.1rem; border-bottom:1px solid var(--border); }
+
+.input-row { display:flex; gap:.8rem; align-items:center; }
+.input-row input[type=text] { flex:1; }
+input[type=text], input[type=number] {
+  background:var(--bg); border:1px solid var(--border); color:var(--text);
+  padding:.7rem 1rem; border-radius:8px; font-size:1rem;
+  font-family:'Consolas',monospace; transition:.2s;
+}
+input:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px rgba(37,99,235,.1); }
+button {
+  background:var(--text); color:#fff; border:none; padding:.7rem 1.4rem;
+  border-radius:8px; font-size:.95rem; font-weight:500; cursor:pointer; white-space:nowrap;
+}
+button:hover { background:#000; }
+
+.vars-section { margin-top:1.2rem; padding-top:1.2rem; border-top:1px solid var(--border); }
+.vars-section h3 { font-size:.8rem; font-weight:600; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; margin-bottom:.8rem; }
+.var-grid { display:flex; gap:1rem; flex-wrap:wrap; }
+.var-item { display:flex; align-items:center; gap:.5rem; }
+.var-item label { font-weight:600; }
+.var-item input { width:110px; }
+
+.results-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:1.2rem; }
+.code-box {
+  background:var(--bg); border:1px solid var(--border); border-radius:8px;
+  padding:1rem; font-family:'Consolas',monospace; font-size:.85rem;
+  min-height:190px; white-space:pre-wrap; overflow-y:auto; line-height:1.65;
+}
+
+canvas { display:block; border-radius:8px; border:1px solid var(--border); }
+
+@media(max-width:750px){
+  .results-grid { grid-template-columns:1fr; }
+  .input-row { flex-direction:column; }
+  button { width:100%; }
+}
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>Compilador: Cálculo de Descuento</h1>
+    <p>Análisis Léxico · Sintáctico · Semántico · Código Intermedio</p>
+  </header>
+
+  <div class="panel">
+    <div class="panel-title">1. Expresión de Entrada</div>
+    <div class="input-row">
+      <input type="text" id="expr" value="total = precio - (precio * 0.15)">
+      <button id="btnRun">&#9654; Compilar</button>
+    </div>
+    <div class="vars-section">
+      <h3>Variables — ingresa valores numéricos</h3>
+      <div class="var-grid" id="varGrid"></div>
+    </div>
+  </div>
+
+  <div class="results-grid">
+    <div class="panel">
+      <div class="panel-title">2. Análisis Léxico</div>
+      <div class="code-box" id="outLex"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-title">3. Código Intermedio (C3D)</div>
+      <div class="code-box" id="outTac"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-title">4. Análisis Semántico</div>
+      <div class="code-box" id="outSem"></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-title">5. Árbol Sintáctico</div>
+    <canvas id="treeCanvas"></canvas>
+  </div>
+</div>
+
+<script>
+// ── LEXER ────────────────────────────────────────────────────────────────────
+function tokenize(src) {
+  const rx = /\s*(?:([a-zA-Z_]\w*)|(\d+(?:\.\d+)?)|([+\-*/=()]))\s*/g;
+  const out = []; let m;
+  while ((m = rx.exec(src)) !== null) {
+    if      (m[1]) out.push({type:'ID',  val:m[1]});
+    else if (m[2]) out.push({type:'NUM', val:m[2]});
+    else if (m[3]) out.push({type:'OP',  val:m[3]});
+  }
+  return out;
+}
+
+// ── PARSER ───────────────────────────────────────────────────────────────────
+function parse(tokens) {
+  let pos = 0, uid = 0;
+  const peek    = () => tokens[pos];
+  const consume = () => tokens[pos++];
+  const mkNode  = (text, type, left, right) =>
+        ({id: uid++, text, type, left: left||null, right: right||null, label:''});
+
+  function expr() {
+    let n = term();
+    while (peek() && (peek().val==='+' || peek().val==='-')) {
+      const op = consume().val;
+      n = mkNode(op, 'OP', n, term());
+    }
+    return n;
+  }
+  function term() {
+    let n = factor();
+    while (peek() && (peek().val==='*' || peek().val==='/')) {
+      const op = consume().val;
+      n = mkNode(op, 'OP', n, factor());
+    }
+    return n;
+  }
+  function factor() {
+    const t = consume();
+    if (!t) return null;
+    if (t.type==='NUM' || t.type==='ID') return mkNode(t.val, t.type);
+    if (t.val==='(') {
+      const n = expr();
+      if (peek() && peek().val===')') consume();
+      return n;
+    }
+    return null;
+  }
+
+  if (tokens.length >= 2 && tokens[0].type==='ID' && tokens[1].val==='=') {
+    const name = tokens[0].val; pos = 2;
+    return mkNode('=', 'OP', mkNode(name,'ID'), expr());
+  }
+  return expr();
+}
+
+// ── TAC (post-order) ─────────────────────────────────────────────────────────
+function makeTAC(root) {
+  const lines = []; let n = 1;
+  function walk(nd) {
+    if (!nd) return '';
+    if (nd.type==='ID' || nd.type==='NUM') return nd.text;
+    if (nd.text==='=') {
+      const r = walk(nd.right);
+      lines.push(nd.left.text + ' = ' + r);
+      return nd.left.text;
+    }
+    const l = walk(nd.left), r = walk(nd.right);
+    const t = 't' + (n++);
+    lines.push(t + ' = ' + l + ' ' + nd.text + ' ' + r);
+    nd.label = t;
+    return t;
+  }
+  walk(root);
+  return lines;
+}
+
+// ── EVALUATOR ────────────────────────────────────────────────────────────────
+function evalAST(nd, env, log) {
+  if (!nd) return 0;
+  if (nd.type==='NUM') return parseFloat(nd.text);
+  if (nd.type==='ID')  return (nd.text in env) ? env[nd.text] : 0;
+  if (nd.text==='=') {
+    const v = evalAST(nd.right, env, log);
+    env[nd.left.text] = v;
+    log.push(nd.left.text + ' = ' + v);
+    return v;
+  }
+  const l = evalAST(nd.left, env, log);
+  const r = evalAST(nd.right, env, log);
+  let res = 0;
+  if (nd.text==='+') res = l+r;
+  else if (nd.text==='-') res = l-r;
+  else if (nd.text==='*') res = l*r;
+  else if (nd.text==='/') res = l/r;
+  if (nd.label) log.push(nd.label + ' = ' + l + ' ' + nd.text + ' ' + r + ' = ' + res);
+  return res;
+}
+
+// ── TREE DRAWING (Canvas) ────────────────────────────────────────────────────
+function drawTree(canvas, root) {
+  const W = canvas.parentElement.clientWidth - 2;
+  const NODE_W = 90, NODE_H = 40, V_GAP = 65;
+
+  // measure depth
+  function depth(nd) { if (!nd) return 0; return 1 + Math.max(depth(nd.left), depth(nd.right)); }
+  const d = depth(root);
+  const H = Math.max(360, d * (NODE_H + V_GAP) + 60);
+
+  canvas.width  = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, W, H);
+
+  if (!root) {
+    ctx.fillStyle = '#6B7280'; ctx.font = '15px Outfit,sans-serif';
+    ctx.fillText('Sin árbol', 20, 30); return;
+  }
+
+  // assign positions
+  function assignPos(nd, level, lo, hi) {
+    if (!nd) return;
+    nd._x = (lo + hi) / 2;
+    nd._y = 30 + level * (NODE_H + V_GAP);
+    assignPos(nd.left,  level+1, lo, nd._x);
+    assignPos(nd.right, level+1, nd._x, hi);
+  }
+  assignPos(root, 0, 0, W);
+
+  // draw edges
+  function drawEdges(nd) {
+    if (!nd) return;
+    function drawLine(from, to) {
+      ctx.beginPath();
+      ctx.moveTo(from._x, from._y + NODE_H/2);
+      ctx.lineTo(to._x,   to._y   + NODE_H/2);
+      ctx.strokeStyle = '#9CA3AF'; ctx.lineWidth = 1.5; ctx.stroke();
+    }
+    if (nd.left)  { drawLine(nd, nd.left);  drawEdges(nd.left); }
+    if (nd.right) { drawLine(nd, nd.right); drawEdges(nd.right); }
+  }
+  drawEdges(root);
+
+  // draw nodes
+  function drawNode(nd) {
+    if (!nd) return;
+    const x = nd._x - NODE_W/2, y = nd._y, r = 8;
+    const isOp = nd.type === 'OP';
+    ctx.beginPath();
+    ctx.moveTo(x+r, y); ctx.lineTo(x+NODE_W-r, y);
+    ctx.quadraticCurveTo(x+NODE_W, y, x+NODE_W, y+r);
+    ctx.lineTo(x+NODE_W, y+NODE_H-r);
+    ctx.quadraticCurveTo(x+NODE_W, y+NODE_H, x+NODE_W-r, y+NODE_H);
+    ctx.lineTo(x+r, y+NODE_H);
+    ctx.quadraticCurveTo(x, y+NODE_H, x, y+NODE_H-r);
+    ctx.lineTo(x, y+r);
+    ctx.quadraticCurveTo(x, y, x+r, y);
+    ctx.closePath();
+    ctx.fillStyle   = isOp ? '#EFF6FF' : '#F3F4F6';
+    ctx.strokeStyle = isOp ? '#93C5FD' : '#9CA3AF';
+    ctx.lineWidth   = 1.5;
+    ctx.fill(); ctx.stroke();
+
+    const hasLabel = nd.label !== '';
+    ctx.textAlign    = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle    = '#111827';
+    ctx.font         = '600 13px Outfit,sans-serif';
+    ctx.fillText(nd.text, nd._x, y + (hasLabel ? NODE_H/2 - 7 : NODE_H/2));
+
+    if (hasLabel) {
+      ctx.fillStyle = '#6B7280';
+      ctx.font      = 'italic 11px sans-serif';
+      ctx.fillText(nd.label, nd._x, y + NODE_H/2 + 8);
+    }
+    drawNode(nd.left);
+    drawNode(nd.right);
+  }
+  drawNode(root);
+}
+
+// ── UI ───────────────────────────────────────────────────────────────────────
+const exprEl    = document.getElementById('expr');
+const varGridEl = document.getElementById('varGrid');
+const outLex    = document.getElementById('outLex');
+const outTac    = document.getElementById('outTac');
+const outSem    = document.getElementById('outSem');
+const canvas    = document.getElementById('treeCanvas');
+
+function getInputVars(tokens) {
+  const tgt = (tokens.length>=2 && tokens[0].type==='ID' && tokens[1].val==='=')
+              ? tokens[0].val : null;
+  const seen = new Set();
+  tokens.forEach(t => { if (t.type==='ID' && t.val!==tgt) seen.add(t.val); });
+  return [...seen];
+}
+
+function refreshVarUI(tokens) {
+  const prev = {};
+  varGridEl.querySelectorAll('input').forEach(el => prev[el.dataset.v] = el.value);
+  varGridEl.innerHTML = '';
+  getInputVars(tokens).forEach(v => {
+    const val = prev[v] !== undefined ? prev[v] : 1000;
+    const div = document.createElement('div');
+    div.className = 'var-item';
+    div.innerHTML = '<label>' + v + '</label><input type="number" data-v="' + v + '" id="var-' + v + '" value="' + val + '">';
+    varGridEl.appendChild(div);
+  });
+}
+
+exprEl.addEventListener('input', () => refreshVarUI(tokenize(exprEl.value)));
+
+document.getElementById('btnRun').addEventListener('click', () => {
+  const src = exprEl.value.trim();
+  if (!src) return;
+
+  // 1. Léxico
+  const tokens = tokenize(src);
+  let lex = 'Extracción de Tokens:\n─────────────────────\n';
+  tokens.forEach(t => { lex += t.type + '  ->  ' + t.val + '\n'; });
+  outLex.textContent = lex;
+
+  // 2. Parse
+  const ast = parse(tokens);
+  if (!ast) {
+    outTac.textContent = outSem.textContent = 'Error de sintaxis.';
+    drawTree(canvas, null);
+    return;
+  }
+
+  // 3. TAC
+  const tacLines = makeTAC(ast);
+  outTac.textContent = 'Código de 3 Direcciones:\n────────────────────────\n' + tacLines.join('\n');
+
+  // 4. Semántico
+  const varNames = getInputVars(tokens);
+  const env = {};
+  let semStr = 'Validación Semántica:\n─────────────────────\n';
+  let err = false;
+  varNames.forEach(v => {
+    const el  = document.getElementById('var-' + v);
+    const val = el ? parseFloat(el.value) : NaN;
+    if (isNaN(val)) { semStr += 'ERROR: "' + v + '" no definida.\n'; err = true; }
+    else { env[v] = val; semStr += 'OK  ' + v + ' = ' + val + '\n'; }
+  });
+  if (!err) {
+    const log = [];
+    evalAST(ast, env, log);
+    semStr += '\nEvaluación:\n' + log.join('\n');
+    if (ast.text === '=')
+      semStr += '\n\nResultado: ' + ast.left.text + ' = ' + env[ast.left.text];
+  }
+  outSem.textContent = semStr;
+
+  // 5. Árbol
+  drawTree(canvas, ast);
+});
+
+// Boot
+const initTok = tokenize(exprEl.value);
+refreshVarUI(initTok);
+setTimeout(() => document.getElementById('btnRun').click(), 150);
+window.addEventListener('resize', () => {
+  const ast = parse(tokenize(exprEl.value));
+  if (ast) { makeTAC(ast); drawTree(canvas, ast); }
+});
+</script>
+</body>
+</html>
